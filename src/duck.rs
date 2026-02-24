@@ -1,0 +1,267 @@
+use rand::distr::Distribution;
+use rand::{rng, Rng, RngExt};
+use sfml::cpp::FBox;
+use sfml::graphics::{Color, Image, IntRect, Sprite, Texture, Transformable};
+use sfml::SfResult;
+use sfml::system::{Clock, Vector2f};
+use strum::{EnumCount, EnumIter};
+
+#[derive(Clone, Copy, EnumCount, EnumIter, PartialEq)]
+pub enum DuckDirection {
+    UpRight,
+    UpLeft,
+    Left,
+    Right,
+}
+impl Distribution<DuckDirection> for rand::distr::StandardUniform {
+    fn sample<R: Rng + ?Sized>(&self, rng: &mut R) -> DuckDirection {
+        match rng.random_range(0..DuckDirection::COUNT) {
+            0 => DuckDirection::UpRight,
+            1 => DuckDirection::UpLeft,
+            2 => DuckDirection::Left,
+            3 => DuckDirection::Right,
+            _ => unreachable!()
+        }
+    }
+}
+#[derive(Clone, Copy, EnumCount, EnumIter)]
+pub enum DuckColor {
+    Green,
+    Red,
+    Blue,
+}
+
+impl Distribution<DuckColor> for rand::distr::StandardUniform {
+    fn sample<R: Rng + ?Sized>(&self, rng: &mut R) -> DuckColor {
+        match rng.random_range(0..DuckColor::COUNT) {
+            0 => DuckColor::Green,
+            1 => DuckColor::Red,
+            2 => DuckColor::Blue,
+            _ => unreachable!()
+        }
+    }
+}
+
+#[derive(PartialEq, Copy, Clone)]
+pub enum DuckState {
+    Flying,
+    Hit,
+    Falling,
+    FlewAway,
+    Dead,
+}
+
+#[derive(Clone, Copy, EnumCount, EnumIter)]
+pub enum SpriteLine {
+    Lateral,
+    Horizontal,
+    Touched,
+    Falling,
+}
+
+type DuckFrames = [[[IntRect; 3]; SpriteLine::COUNT]; DuckColor::COUNT];
+
+pub struct DuckSpriteSheet {
+    sheet: FBox<Texture>,
+    frames: DuckFrames,
+}
+
+fn load_texture_with_colorkey(path: &str, key: Color) -> SfResult<FBox<Texture>> {
+    let mut image = Image::from_file(path)?;
+
+    // Rend transparents tous les pixels de la couleur clé
+    image.create_mask_from_color(key, 0);
+
+    let area = IntRect {
+        left: 0,
+        top: 0,
+        height: image.size().y as i32,
+        width: image.size().x as i32,
+    };
+
+
+    Texture::from_image(&image, area)
+}
+
+
+impl DuckSpriteSheet {
+    const DUCK_SHEET_PATH: &'static str = "assets/ducks.png";
+    const DUCK_SHEET_BACKGROUND: Color = Color::rgb(163, 239, 165);
+
+    const DUCK_W: i32 = 38;
+    const DUCK_H: i32 = 42;
+
+    pub fn new() -> SfResult<Self> {
+        let texture = load_texture_with_colorkey(Self::DUCK_SHEET_PATH, Self::DUCK_SHEET_BACKGROUND)?;
+        let mut frames: DuckFrames = [[[IntRect::default(); 3]; SpriteLine::COUNT]; DuckColor::COUNT];
+
+        for i in 0..DuckColor::COUNT as usize {
+            for j in 0..SpriteLine::COUNT as usize {
+                let y = i as i32 * (SpriteLine::COUNT as i32 * Self::DUCK_H)
+                    + j as i32 * Self::DUCK_H;
+
+                for k in 0..3 {
+                    let x = k * Self::DUCK_W;
+                    frames[i][j][k as usize] = IntRect { left: x, top: y, width: Self::DUCK_W, height: Self::DUCK_H };
+                }
+
+            }
+        }
+
+        Ok(Self { sheet: texture, frames })
+    }
+
+
+    pub fn get_rect(&self, duck: &Duck) -> IntRect {
+        self.frames[duck.color as usize][duck.current_sprite_line() as usize][duck.frame]
+    }
+
+    pub fn get_texture(&self) -> &FBox<Texture> {
+        &self.sheet
+    }
+}
+
+
+pub struct Duck {
+    pub position: Vector2f,
+    pub frame: usize,
+    pub direction: DuckDirection,
+    pub speed: f32,
+    pub frame_timer: f32,
+    pub color: DuckColor,
+    pub state: DuckState,
+    pub state_timer: f32,
+}
+
+
+
+impl Duck {
+    const SCREEN_HEIGHT: f32 = 600.0;
+    const SCREEN_WIDTH: f32 = 800.0;
+    const DUCK_FPS_INV: f32 = 1.0 / 8.0;
+
+    pub fn new_duck(position: Vector2f, color: DuckColor, direction: DuckDirection, speed: f32) -> Self {
+        Self {
+            position,
+            frame: 0,
+            direction,
+            speed,
+            frame_timer: 0.0,
+            color,
+            state: DuckState::Flying,
+            state_timer: 0.0,
+        }
+    }
+
+    pub fn contains(&self, point: Vector2f) -> bool {
+        const TRIGGER: f32 = 50.0;
+        let dx = point.x - self.position.x;
+        let dy = point.y - self.position.y;
+
+        let distance2 = dx * dx + dy * dy;
+
+        distance2 < (TRIGGER * TRIGGER)
+    }
+
+    pub fn random_duck() -> Self {
+        let spawns: Vec<(Vector2f, DuckDirection)> = vec![
+            (Vector2f::new(Self::SCREEN_WIDTH, Self::SCREEN_HEIGHT / 2.0), DuckDirection::Left),
+            (Vector2f::new(0.0, Self::SCREEN_HEIGHT / 2.0), DuckDirection::Right),
+            (Vector2f::new(0.0, Self::SCREEN_HEIGHT), DuckDirection::UpRight),
+            (Vector2f::new(Self::SCREEN_WIDTH, Self::SCREEN_HEIGHT), DuckDirection::UpLeft),
+        ];
+
+        let random_color: DuckColor = rng().random();
+        let spawn_len = spawns.len();
+        let random_spawn_id = rng().random_range(0..spawn_len);
+        let (spawn, direction) = spawns[random_spawn_id];
+        let random_speed = rng().random_range(100.0..=300.0);
+
+        Self {
+            color: random_color,
+            direction,
+            state: DuckState::Flying,
+            state_timer: 0.0,
+            position: spawn,
+            frame: 0,
+            speed: random_speed,
+            frame_timer: 0.0,
+        }
+
+    }
+
+    pub fn state_update(&mut self, dt: f32) {
+        match self.state {
+            DuckState::Flying => {
+                match self.direction {
+                    DuckDirection::UpRight => {
+                        self.position.x += self.speed * dt;
+                        self.position.y -= self.speed * dt;
+                    }
+                    DuckDirection::UpLeft => {
+                        self.position.x -= self.speed * dt;
+                        self.position.y -= self.speed * dt;
+                    }
+                    DuckDirection::Left => {
+                        self.position.x -= self.speed * dt;
+                    }
+                    DuckDirection::Right => {
+                        self.position.x += self.speed * dt;
+                    }
+                }
+                if self.position.y > Self::SCREEN_HEIGHT || self.position.x > Self::SCREEN_WIDTH || self.position.x < 0.0 {
+                    self.state = DuckState::FlewAway;
+                }
+            }
+            DuckState::Hit => {
+                self.state_timer += dt;
+                if (self.state_timer > 0.5) {
+                    self.state = DuckState::Falling;
+                }
+            }
+            DuckState::Falling => {
+                self.position.y += 400.0 * dt;
+                if (self.position.y > Self::SCREEN_HEIGHT) {
+                    self.state = DuckState::Dead;
+                }
+                self.frame = match self.direction {
+                    DuckDirection::UpRight | DuckDirection::Right=> { 1 }
+                    DuckDirection::UpLeft | DuckDirection::Left => { 0 }
+                }
+            }
+            DuckState::Dead | DuckState::FlewAway => {}
+        }
+
+    }
+
+    pub fn current_sprite_line(&self) -> SpriteLine {
+        let mut sprite_line = match self.direction {
+            DuckDirection::UpLeft => SpriteLine::Lateral,
+            DuckDirection::UpRight => SpriteLine::Lateral,
+            DuckDirection::Left => SpriteLine::Horizontal,
+            DuckDirection::Right => SpriteLine::Horizontal,
+        };
+        let mut frame = self.frame;
+        if self.state == DuckState::Hit {
+            sprite_line =  SpriteLine::Touched;
+        }
+        else if self.state == DuckState::Falling {
+            sprite_line =  SpriteLine::Falling;
+        }
+        sprite_line
+    }
+
+    pub fn update(&mut self, dt: f32) {
+        self.state_update(dt);
+
+        // Frame
+        if self.state == DuckState::Flying {
+            self.frame_timer += dt;
+            if self.frame_timer >= Self::DUCK_FPS_INV {
+                self.frame_timer -= Self::DUCK_FPS_INV;
+                self.frame = if self.frame >= 2 { 0 } else { self.frame + 1 };
+            }
+        }
+    }
+
+}

@@ -1,0 +1,9 @@
+[package]
+name = "duckhunt"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+sfml = "0.25.1"
+strum = {version = "0.28.0", features = ["derive"]}
+rand = "0.10.0"
