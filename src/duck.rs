@@ -131,6 +131,7 @@ pub struct Duck {
     pub color: DuckColor,
     pub state: DuckState,
     pub state_timer: f32,
+    pub zigzag_phase: f32,
 }
 
 
@@ -139,6 +140,8 @@ impl Duck {
     const SCREEN_HEIGHT: f32 = 600.0;
     const SCREEN_WIDTH: f32 = 800.0;
     const DUCK_FPS_INV: f32 = 1.0 / 8.0;
+    const ZIGZAG_AMPLITUDE: f32 = 30.0;
+    const ZIGZAG_FREQUENCY: f32 = 1.5;
 
     pub fn new_duck(position: Vector2f, color: DuckColor, direction: DuckDirection, speed: f32) -> Self {
         Self {
@@ -150,6 +153,7 @@ impl Duck {
             color,
             state: DuckState::Flying,
             state_timer: 0.0,
+            zigzag_phase: 0.0,
         }
     }
 
@@ -186,27 +190,44 @@ impl Duck {
             frame: 0,
             speed: random_speed,
             frame_timer: 0.0,
+            zigzag_phase: 0.0,
         }
 
+    }
+
+    pub fn zigzag_offset(&self, dt: f32) -> Vector2f {
+        let mag = Self::ZIGZAG_AMPLITUDE
+            * (2.0 * std::f32::consts::PI * Self::ZIGZAG_FREQUENCY)
+            * dt
+            * self.zigzag_phase.cos()
+            * (self.speed / 200.0);
+        match self.direction {
+            DuckDirection::Left | DuckDirection::Right => Vector2f::new(0.0, mag),
+            DuckDirection::UpRight | DuckDirection::UpLeft => Vector2f::new(mag * 0.7071, mag * 0.7071),
+        }
     }
 
     pub fn state_update(&mut self, dt: f32) {
         match self.state {
             DuckState::Flying => {
+                self.zigzag_phase += 2.0 * std::f32::consts::PI * Self::ZIGZAG_FREQUENCY * dt;
+                let zigzag = self.zigzag_offset(dt);
                 match self.direction {
                     DuckDirection::UpRight => {
-                        self.position.x += self.speed * dt;
-                        self.position.y -= self.speed * dt;
+                        self.position.x += self.speed * dt + zigzag.x;
+                        self.position.y -= self.speed * dt + zigzag.y;
                     }
                     DuckDirection::UpLeft => {
-                        self.position.x -= self.speed * dt;
-                        self.position.y -= self.speed * dt;
+                        self.position.x -= self.speed * dt + zigzag.x;
+                        self.position.y -= self.speed * dt + zigzag.y;
                     }
                     DuckDirection::Left => {
                         self.position.x -= self.speed * dt;
+                        self.position.y += zigzag.y;
                     }
                     DuckDirection::Right => {
                         self.position.x += self.speed * dt;
+                        self.position.y += zigzag.y;
                     }
                 }
                 if self.position.y > Self::SCREEN_HEIGHT || self.position.x > Self::SCREEN_WIDTH || self.position.x < 0.0 {
