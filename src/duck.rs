@@ -12,10 +12,12 @@ pub enum DuckDirection {
     UpLeft,
     Left,
     Right,
+    DownRight,
+    DownLeft,
 }
 impl Distribution<DuckDirection> for rand::distr::StandardUniform {
     fn sample<R: Rng + ?Sized>(&self, rng: &mut R) -> DuckDirection {
-        match rng.random_range(0..DuckDirection::COUNT) {
+        match rng.random_range(0..(DuckDirection::COUNT - 2)) {
             0 => DuckDirection::UpRight,
             1 => DuckDirection::UpLeft,
             2 => DuckDirection::Left,
@@ -131,6 +133,7 @@ pub struct Duck {
     pub color: DuckColor,
     pub state: DuckState,
     pub state_timer: f32,
+    pub zigzag_phase: f32,
 }
 
 
@@ -150,21 +153,22 @@ impl Duck {
             color,
             state: DuckState::Flying,
             state_timer: 0.0,
+            zigzag_phase: 0.0,
         }
     }
 
-    pub fn contains(&self, point: Vector2f) -> bool {
-        const TRIGGER: f32 = 50.0;
+    pub fn contains(&self, point: Vector2f, scale: f32) -> bool {
+        let trigger: f32 = 20.0 * scale;
         let dx = point.x - self.position.x;
         let dy = point.y - self.position.y;
 
         let distance2 = dx * dx + dy * dy;
 
-        distance2 < (TRIGGER * TRIGGER)
+        distance2 < (trigger * trigger)
     }
 
     pub fn random_duck() -> Self {
-        let spawns: Vec<(Vector2f, DuckDirection)> = vec![
+        let spawns: &[(Vector2f, DuckDirection)] = &[
             (Vector2f::new(Self::SCREEN_WIDTH, Self::SCREEN_HEIGHT / 2.0), DuckDirection::Left),
             (Vector2f::new(0.0, Self::SCREEN_HEIGHT / 2.0), DuckDirection::Right),
             (Vector2f::new(0.0, Self::SCREEN_HEIGHT), DuckDirection::UpRight),
@@ -175,7 +179,7 @@ impl Duck {
         let spawn_len = spawns.len();
         let random_spawn_id = rng().random_range(0..spawn_len);
         let (spawn, direction) = spawns[random_spawn_id];
-        let random_speed = rng().random_range(100.0..=300.0);
+        let random_speed = rng().random_range(100.0..=200.0);
 
         Self {
             color: random_color,
@@ -186,6 +190,7 @@ impl Duck {
             frame: 0,
             speed: random_speed,
             frame_timer: 0.0,
+            zigzag_phase: 0.0,
         }
 
     }
@@ -193,6 +198,9 @@ impl Duck {
     pub fn state_update(&mut self, dt: f32) {
         match self.state {
             DuckState::Flying => {
+                let zigzag_mag = (0.01 * ((100.0 * self.zigzag_phase).sin())) * dt;
+                let zigzag_mag = 500.0 * (6.0 * self.zigzag_phase).sin();
+
                 match self.direction {
                     DuckDirection::UpRight => {
                         self.position.x += self.speed * dt;
@@ -204,9 +212,19 @@ impl Duck {
                     }
                     DuckDirection::Left => {
                         self.position.x -= self.speed * dt;
+                        self.position.y += zigzag_mag * dt;
                     }
                     DuckDirection::Right => {
                         self.position.x += self.speed * dt;
+                        self.position.y += zigzag_mag * dt;
+                    }
+                    DuckDirection::DownLeft => {
+                        self.position.y += self.speed * dt;
+                        self.position.x -= self.speed * dt;
+                    }
+                    DuckDirection::DownRight => {
+                        self.position.y += self.speed * dt;
+                        self.position.x -= self.speed * dt;
                     }
                 }
                 if self.position.y > Self::SCREEN_HEIGHT || self.position.x > Self::SCREEN_WIDTH || self.position.x < 0.0 {
@@ -225,8 +243,8 @@ impl Duck {
                     self.state = DuckState::Dead;
                 }
                 self.frame = match self.direction {
-                    DuckDirection::UpRight | DuckDirection::Right=> { 1 }
-                    DuckDirection::UpLeft | DuckDirection::Left => { 0 }
+                    DuckDirection::UpRight | DuckDirection::DownRight | DuckDirection::Right=> { 1 }
+                    DuckDirection::UpLeft | DuckDirection::DownLeft | DuckDirection::Left => { 0 }
                 }
             }
             DuckState::Dead | DuckState::FlewAway => {}
@@ -240,6 +258,8 @@ impl Duck {
             DuckDirection::UpRight => SpriteLine::Lateral,
             DuckDirection::Left => SpriteLine::Horizontal,
             DuckDirection::Right => SpriteLine::Horizontal,
+            DuckDirection::DownLeft => SpriteLine::Lateral,
+            DuckDirection::DownRight => SpriteLine::Lateral,
         };
         let mut frame = self.frame;
         if self.state == DuckState::Hit {
@@ -257,6 +277,7 @@ impl Duck {
         // Frame
         if self.state == DuckState::Flying {
             self.frame_timer += dt;
+            self.zigzag_phase += dt;
             if self.frame_timer >= Self::DUCK_FPS_INV {
                 self.frame_timer -= Self::DUCK_FPS_INV;
                 self.frame = if self.frame >= 2 { 0 } else { self.frame + 1 };
