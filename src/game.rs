@@ -1,10 +1,11 @@
 use rand::RngExt;
-use sfml::graphics::{Color, Font, RenderTarget, RenderWindow, Sprite, Text, Texture, Transformable};
+use sfml::graphics::{Color, Font, IntRect, RenderTarget, RenderWindow, Sprite, Text, Texture, Transformable};
 use sfml::{window, SfResult};
 use sfml::cpp::FBox;
 use sfml::system::{Clock, Vector2, Vector2f};
 use sfml::window::{Event, Key};
 use sfml::window::mouse::Button;
+use crate::config::Config;
 use crate::duck::{Duck, DuckColor, DuckDirection, DuckSpriteSheet, DuckState};
 use crate::duck::DuckDirection::{Left, UpLeft};
 use crate::duck::DuckState::{Flying, Hit};
@@ -54,11 +55,19 @@ impl Game {
         }
     }
 
-    pub fn game_loop(&mut self) -> SfResult<()> {
-        let background = Texture::from_file("assets/back.png")?;
-        let mut backsprite = Sprite::with_texture(&background);
-
-        let font = Font::from_file("assets/font.ttf")?;
+    pub fn game_loop(&mut self, config: &Config) -> SfResult<()> {
+        static BACKGROUND_DATA: &[u8] = include_bytes!("../assets/back.png");
+        static FONT_DATA: &[u8] = include_bytes!("../assets/font.ttf");
+        let mut background = Texture::new()?;
+        background.load_from_memory(BACKGROUND_DATA, IntRect {
+            left: 0,
+            top: 0,
+            width: config.screen_width as i32,
+            height: config.screen_height as i32,
+        })?;
+        let backsprite = Sprite::with_texture(&background);
+        let mut font = Font::new()?;
+        font.load_from_memory_static(FONT_DATA)?;
 
         let mut score_txt = Text::new(self.score.to_string().as_str(), &font, 25);
         score_txt.set_fill_color(Color::WHITE);
@@ -76,7 +85,7 @@ impl Game {
                     }
                     Event::MouseButtonPressed { button: Button::Left, x, y } => {
                         let click_pos = Vector2f {x: x as f32, y: y as f32};
-                        self.shoot(click_pos);
+                        self.shoot(click_pos, config);
                     }
                     Event::KeyPressed { code: Key::Space, .. } => {
                         if self.lives == 0 {
@@ -101,11 +110,11 @@ impl Game {
 
             // Always 3 ducks
             if self.ducks.len() < 3 {
-                self.ducks.push(Duck::random_duck());
+                self.ducks.push(Duck::random_duck(config));
             }
 
             for duck in &mut self.ducks {
-                duck.update(dt);
+                duck.update(dt, &config);
             }
 
             for duck in self.ducks.iter() {
@@ -143,9 +152,9 @@ impl Game {
         Ok(())
     }
 
-    fn shoot(&mut self, pos: Vector2f) {
+    fn shoot(&mut self, pos: Vector2f, config: &Config) {
         for duck in &mut self.ducks {
-            if duck.contains(pos, self.scale) && duck.state == Flying {
+            if duck.contains(pos, self.scale, config.hitbox_radius) && duck.state == Flying {
                 duck.state = Hit;
                 duck.state_timer = 0.0;
                 break;

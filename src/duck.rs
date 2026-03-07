@@ -5,6 +5,7 @@ use sfml::graphics::{Color, Image, IntRect, Sprite, Texture, Transformable};
 use sfml::SfResult;
 use sfml::system::{Clock, Vector2f};
 use strum::{EnumCount, EnumIter};
+use crate::config::Config;
 
 #[derive(Clone, Copy, EnumCount, EnumIter, PartialEq)]
 pub enum DuckDirection {
@@ -68,8 +69,10 @@ pub struct DuckSpriteSheet {
     frames: DuckFrames,
 }
 
-fn load_texture_with_colorkey(path: &str, key: Color) -> SfResult<FBox<Texture>> {
-    let mut image = Image::from_file(path)?;
+static DUCK_SHEET_DATA: &[u8] = include_bytes!("../assets/ducks.png");
+
+fn load_texture_with_colorkey(key: Color) -> SfResult<FBox<Texture>> {
+    let mut image = Image::from_memory(DUCK_SHEET_DATA)?;
 
     // Rend transparents tous les pixels de la couleur clé
     image.create_mask_from_color(key, 0);
@@ -87,14 +90,14 @@ fn load_texture_with_colorkey(path: &str, key: Color) -> SfResult<FBox<Texture>>
 
 
 impl DuckSpriteSheet {
-    const DUCK_SHEET_PATH: &'static str = "assets/ducks.png";
     const DUCK_SHEET_BACKGROUND: Color = Color::rgb(163, 239, 165);
 
     const DUCK_W: i32 = 38;
     const DUCK_H: i32 = 42;
 
+
     pub fn new() -> SfResult<Self> {
-        let texture = load_texture_with_colorkey(Self::DUCK_SHEET_PATH, Self::DUCK_SHEET_BACKGROUND)?;
+        let texture = load_texture_with_colorkey(Self::DUCK_SHEET_BACKGROUND)?;
         let mut frames: DuckFrames = [[[IntRect::default(); 3]; SpriteLine::COUNT]; DuckColor::COUNT];
 
         for i in 0..DuckColor::COUNT as usize {
@@ -139,9 +142,6 @@ pub struct Duck {
 
 
 impl Duck {
-    const SCREEN_HEIGHT: f32 = 600.0;
-    const SCREEN_WIDTH: f32 = 800.0;
-    const DUCK_FPS_INV: f32 = 1.0 / 8.0;
 
     pub fn new_duck(position: Vector2f, color: DuckColor, direction: DuckDirection, speed: f32) -> Self {
         Self {
@@ -157,8 +157,8 @@ impl Duck {
         }
     }
 
-    pub fn contains(&self, point: Vector2f, scale: f32) -> bool {
-        let trigger: f32 = 20.0 * scale;
+    pub fn contains(&self, point: Vector2f, scale: f32, radius: f32) -> bool {
+        let trigger: f32 = radius * scale;
         let dx = point.x - self.position.x;
         let dy = point.y - self.position.y;
 
@@ -167,19 +167,19 @@ impl Duck {
         distance2 < (trigger * trigger)
     }
 
-    pub fn random_duck() -> Self {
+    pub fn random_duck(config: &Config) -> Self {
         let spawns: &[(Vector2f, DuckDirection)] = &[
-            (Vector2f::new(Self::SCREEN_WIDTH, Self::SCREEN_HEIGHT / 2.0), DuckDirection::Left),
-            (Vector2f::new(0.0, Self::SCREEN_HEIGHT / 2.0), DuckDirection::Right),
-            (Vector2f::new(0.0, Self::SCREEN_HEIGHT), DuckDirection::UpRight),
-            (Vector2f::new(Self::SCREEN_WIDTH, Self::SCREEN_HEIGHT), DuckDirection::UpLeft),
+            (Vector2f::new(config.screen_width as f32 , config.screen_height as f32 / 2.0), DuckDirection::Left),
+            (Vector2f::new(0.0, config.screen_height as f32 / 2.0), DuckDirection::Right),
+            (Vector2f::new(0.0, config.screen_height as f32), DuckDirection::UpRight),
+            (Vector2f::new(config.screen_width as f32, config.screen_height as f32), DuckDirection::UpLeft),
         ];
 
         let random_color: DuckColor = rng().random();
         let spawn_len = spawns.len();
         let random_spawn_id = rng().random_range(0..spawn_len);
         let (spawn, direction) = spawns[random_spawn_id];
-        let random_speed = rng().random_range(100.0..=200.0);
+        let random_speed = rng().random_range(config.speed_min..=config.speed_max);
 
         Self {
             color: random_color,
@@ -195,11 +195,10 @@ impl Duck {
 
     }
 
-    pub fn state_update(&mut self, dt: f32) {
+    pub fn state_update(&mut self, dt: f32, config: &Config) {
         match self.state {
             DuckState::Flying => {
-                let zigzag_mag = (0.01 * ((100.0 * self.zigzag_phase).sin())) * dt;
-                let zigzag_mag = 500.0 * (6.0 * self.zigzag_phase).sin();
+                let zigzag_mag = config.zigzag_amp * (config.zigzag_freq * self.zigzag_phase).sin();
 
                 match self.direction {
                     DuckDirection::UpRight => {
@@ -227,7 +226,9 @@ impl Duck {
                         self.position.x -= self.speed * dt;
                     }
                 }
-                if self.position.y > Self::SCREEN_HEIGHT || self.position.x > Self::SCREEN_WIDTH || self.position.x < 0.0 {
+                if self.position.y > config.screen_height as f32
+                    || self.position.x > config.screen_width as f32
+                    || self.position.x < 0.0 {
                     self.state = DuckState::FlewAway;
                 }
             }
@@ -238,8 +239,8 @@ impl Duck {
                 }
             }
             DuckState::Falling => {
-                self.position.y += 400.0 * dt;
-                if (self.position.y > Self::SCREEN_HEIGHT) {
+                self.position.y += config.falling_speed * dt;
+                if (self.position.y > config.screen_height as f32) {
                     self.state = DuckState::Dead;
                 }
                 self.frame = match self.direction {
@@ -261,7 +262,6 @@ impl Duck {
             DuckDirection::DownLeft => SpriteLine::Lateral,
             DuckDirection::DownRight => SpriteLine::Lateral,
         };
-        let mut frame = self.frame;
         if self.state == DuckState::Hit {
             sprite_line =  SpriteLine::Touched;
         }
@@ -271,16 +271,16 @@ impl Duck {
         sprite_line
     }
 
-    pub fn update(&mut self, dt: f32) {
-        self.state_update(dt);
+    pub fn update(&mut self, dt: f32, config: &Config) {
+        self.state_update(dt, config);
 
         // Frame
         if self.state == DuckState::Flying {
             self.frame_timer += dt;
             self.zigzag_phase += dt;
-            if self.frame_timer >= Self::DUCK_FPS_INV {
-                self.frame_timer -= Self::DUCK_FPS_INV;
-                self.frame = if self.frame >= 2 { 0 } else { self.frame + 1 };
+            if self.frame_timer >= config.frame_fps_inv {
+                self.frame_timer -= config.frame_fps_inv;
+                self.frame = (self.frame + 1) % 3;
             }
         }
     }
